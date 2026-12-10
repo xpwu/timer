@@ -1,35 +1,35 @@
 package mainf
 
 import (
-  "github.com/xpwu/go-cmd/arg"
-  "github.com/xpwu/go-cmd/cmd"
-  "github.com/xpwu/go-cmd/exe"
-  "github.com/xpwu/go-tinyserver/http"
-  "github.com/xpwu/timer/db/leveldb"
-  "github.com/xpwu/timer/scheduler"
-  "github.com/xpwu/timer/server"
-  "github.com/xpwu/timer/task"
+	"github.com/xpwu/go-cmd/arg"
+	"github.com/xpwu/go-cmd/cmd"
+	"github.com/xpwu/go-tinyserver/http"
+	"github.com/xpwu/go-x/exe"
+	"github.com/xpwu/timer/db/leveldb"
+	"github.com/xpwu/timer/scheduler"
+	"github.com/xpwu/timer/server"
+	"github.com/xpwu/timer/task"
 )
 
 func Main() {
-  cmd.RegisterCmd(cmd.DefaultCmdName, "start server", func(args *arg.Arg) {
-    arg.ReadConfig(args)
-    args.Parse()
+	cmd.RegisterCmd(cmd.DefaultCmdName, "start server", func(args *arg.Arg) {
+		arg.ReadConfig(args)
+		args.Parse()
 
-    root := exe.Exe.AbsDir
-    leveldb.Init(root)
+		root := exe.AbsDir
+		leveldb.Init(root)
 
-    task.InitRunner()
+		task.InitRunner()
 
-    scheduler.Start()
+		scheduler.Start()
 
-    server.AddAPI()
-    http.Start()
+		server.AddAPI()
+		http.Start()
 
-    // block
-    block := make(chan struct{})
-    <-block
-  })
+		// block
+		block := make(chan struct{})
+		<-block
+	})
 
-  cmd.Run()
+	cmd.Run()
 }
