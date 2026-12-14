@@ -82,4 +82,21 @@ func (r *delayRunner) Run(ctx context.Context, net NetLayer) {
 
 	// 从当前时间计算下次重试的时间
 	Schedule([]core.Task{r.task}, time.Now().Add(retryTime).Unix())
+	// todo 删除失败情况下，会出现两个同样的任务
+}
+
+func AddDelay(ctx context.Context, id string, d time.Duration) {
+	timePoint := time.Now().Add(d).Unix()
+	data := &delayData{
+		TryCount:  0,
+		TimePoint: timePoint,
+	}
+
+	task := core.Task{
+		Type: core.DelayType,
+		Id:   id,
+		Data: data.toBytes(),
+	}
+
+	Schedule([]core.Task{task}, timePoint)
 }
