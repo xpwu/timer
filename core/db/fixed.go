@@ -1,31 +1,59 @@
 package db
 
-type AddState byte
-
-const (
-	OK AddState = iota
-	InternalError
-	ConflictErr
-	DataErr
+import (
+	"context"
+	"math"
 )
 
+// FixedDBer 所有接口都可能并发
+// 所有接口出现服务不可运行的异常，直接 panic
 type FixedDBer interface {
-	// ConflictErr : 当id已经存在，但是cronTime不相同时，返回ConflictErr
-	// InternalError : 其他因为DB等原因造成存储失败时，返回 InternalError
-	// DataErr : 数据解析等数据相关的错误，返回DataErr
-	// OK : 其余情况都应是OK，包括id存在且cronTime相同的情况也是OK
-	//
-	// opFlag: 只有首次添加id的数据时(包括Del(id)后的首次添加)，才更新DB中opFlag的值
-	Add(id string, cronTime []byte, opFlag string) AddState
+	LatestVersion(ctx context.Context) uint64
+	// Save latestVersion >= version 什么也不改变
+	Save(ctx context.Context, cronTimeStrs []string, version uint64) (oldVersion, nowVersion uint64)
+	Get(ctx context.Context, version uint64) []string
+	DelLessThan(ctx context.Context, version uint64)
 
-	Exist(ids []string) (notExist []string)
-	Del(id string)
-	Get(id string) (cronTime []byte, opFlag string, ok bool)
+	// Exist 最新版本中是否存在 id
+	Exist(id string) bool
 
-	Visit(startId string) (items []struct {
-		Id       string
-		CronTime []byte
-		OpFlag   string
-	},
-		nextId string)
+	// MarkSyncing version = math.MaxUint64: full sync; else: delta sync
+	// version 必须要大于 oldSyncingVersion 才能修改，否则不做出修改，full sync 是优先级最高的
+	MarkSyncing(ctx context.Context, version uint64)
+	// NeedSyncing version = math.MaxUint64: full sync; else: delta sync
+	NeedSyncing(ctx context.Context) (version uint64, need bool)
+	// ClearSyncingAndMarkSynced 清除所有的同步标记并标记最后同步完的 version
+	ClearSyncingAndMarkSynced(ctx context.Context, version uint64)
+	// LatestSynced 获取最后同步的版本
+	LatestSynced(ctx context.Context) (version uint64)
+
+	// Clear 清除所有存储的fixed 及 标记量
+	Clear(ctx context.Context)
+}
+
+type FixedDB struct {
+	FixedDBer
+}
+
+func (f *FixedDB) MarkFullSyncing(ctx context.Context) {
+	f.MarkSyncing(ctx, math.MaxUint64)
+}
+
+func (f *FixedDB) NeedFullSyncing(ctx context.Context) bool {
+	v, need := f.NeedSyncing(ctx)
+	return need && v == math.MaxUint64
+}
+
+func (f *FixedDB) IsFullSyncing(version uint64, need bool) bool {
+	return need && version == math.MaxUint64
+}
+
+var fixedDB *FixedDB
+
+func SetFixed(dber FixedDBer) {
+	fixedDB = &FixedDB{dber}
+}
+
+func Fixed() *FixedDB {
+	return fixedDB
 }
