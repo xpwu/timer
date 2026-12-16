@@ -14,7 +14,7 @@ var (
 	newTask = make(chan core.UnixTimeSecond, 100)
 )
 
-type CreateRunner func(task core.Task, runtime core.UnixTimeSecond) Runner
+type CreateRunner func(task *core.Task, runtime core.UnixTimeSecond) Runner
 
 var runnerCreators = map[core.TaskType]CreateRunner{}
 
@@ -23,7 +23,7 @@ func RegisterRunner(flag core.TaskType, creator CreateRunner) {
 }
 
 type unSupportTask struct {
-	task    core.Task
+	task    *core.Task
 	runtime core.UnixTimeSecond
 }
 
@@ -31,12 +31,19 @@ func (u *unSupportTask) Run(ctx context.Context, net NetLayer) {
 	// todo log
 }
 
-func Schedule(tasks []core.Task, runtime core.UnixTimeSecond) {
+// Schedule 调度策略：
+//
+//	1、相同 TaskId 的 task, 在待调度队列中只能有一个，如果出现多个，只执行 runtime 最远的那个；
+//
+// 如果 runtime 相同，就执行找到的第一个；
+//
+//	2、调度完一批 runtime 的任务后，接着调度等待队列中 runtime 最小的任务。
+func Schedule(tasks []*core.Task, runtime core.UnixTimeSecond) {
 	db.Task().Add(runtime, tasks)
 	newTask <- runtime
 }
 
-func newRunner(task core.Task, runtime core.UnixTimeSecond) Runner {
+func newRunner(task *core.Task, runtime core.UnixTimeSecond) Runner {
 	if create, ok := runnerCreators[task.Type]; ok {
 		return create(task, runtime)
 	}
@@ -50,9 +57,25 @@ func newRunner(task core.Task, runtime core.UnixTimeSecond) Runner {
 const CurrentEnd = -1
 
 type waitingIter struct {
-	Tasks db.TaskIterator
-	// -1: Tasks.Current 已经迭代完成，需要 Tasks.Next 了
-	CurIndex int
+	tasks db.TaskIterator
+	// -1: tasks.Current 已经迭代完成，需要 tasks.Next 了
+	curIndex int
+	// tasks.Current 中已经执行过的 task
+	curHas map[core.TaskId]bool
+}
+
+func iterCanceled(logger *log.Logger, tasks db.TaskIterator) bool {
+	if err := tasks.Err(); err != nil {
+		logger.Error(err)
+		switch {
+		case errors.Is(err, context.Canceled):
+			return true
+		default:
+			panic(err)
+		}
+	}
+
+	return false
 }
 
 func Start(ctx context.Context) {
@@ -81,16 +104,13 @@ func Start(ctx context.Context) {
 		asleep = true
 	}
 
-	waitingTask := &waitingIter{
-		Tasks:    nil,
-		CurIndex: CurrentEnd,
-	}
+	waitingTask := &waitingIter{}
 
 	for {
 	nextLoop:
 		select {
 		case <-wakeup.C:
-			if waitingTask.Tasks != nil || waitingTask.CurIndex >= 0 {
+			if waitingTask.tasks != nil {
 				asleep = false
 				runnerQ.Trigger()
 				break
@@ -99,66 +119,69 @@ func Start(ctx context.Context) {
 			// [start, end) now+1才能找到now
 			end := time.Now().Unix() + 1
 			tasks := db.Task().All(ctx, 0, end)
+			if !tasks.Next(ctx) {
+				if iterCanceled(logger, tasks) {
+					return
+				}
+
+				break
+			}
+
 			waitingTask = &waitingIter{
-				Tasks:    tasks,
-				CurIndex: CurrentEnd,
+				tasks:    tasks,
+				curIndex: 0,
+				curHas:   make(map[core.TaskId]bool),
 			}
 
 			asleep = false
 			runnerQ.Trigger()
 
 		case <-runnerQ.OK():
-			// 先执行完 Current
-			if waitingTask.CurIndex >= 0 {
-				curTask, runtime := waitingTask.Tasks.Current()
+			for {
+				curTask, runtime := waitingTask.tasks.Current()
 
-				for i := waitingTask.CurIndex; i < len(curTask); i++ {
+				for i := waitingTask.curIndex; i < len(curTask); i++ {
+					// 已经执行过
+					if waitingTask.curHas[curTask[i].TaskId] {
+						continue
+					}
+					// 数据库等待队列中后续还有同一个 task
+					if db.Task().Exist(ctx, curTask[i].TaskId, runtime) {
+						continue
+					}
+
 					if runnerQ.Add(newRunner(curTask[i], runtime)) {
+						waitingTask.curHas[curTask[i].TaskId] = true
 						continue
 					}
 
-					waitingTask.CurIndex = i
-					break nextLoop
-				}
-				waitingTask.CurIndex = CurrentEnd
-			}
-
-			if waitingTask.Tasks == nil {
-				wakeupSet(db.Task().First(ctx))
-				break
-			}
-
-			for waitingTask.Tasks.Next(ctx) {
-				curTasks, runtime := waitingTask.Tasks.Current()
-
-				for i, task := range curTasks {
-					if runnerQ.Add(newRunner(task, runtime)) {
-						continue
-					}
-
-					waitingTask.CurIndex = i
+					waitingTask.curIndex = i
 					break nextLoop
 				}
 
+				// 调度策略保证了即使 delete 时 crash, 也不会出现多条同 TaskId 的任务被调度
 				db.Task().Delete(runtime)
-			}
 
-			err := waitingTask.Tasks.Err()
-			waitingTask.Tasks.Release()
-			waitingTask = &waitingIter{
-				Tasks:    nil,
-				CurIndex: CurrentEnd,
-			}
+				if !waitingTask.tasks.Next(ctx) {
+					if iterCanceled(logger, waitingTask.tasks) {
+						return
+					}
 
-			if err != nil {
-				logger.Error(err)
-				switch {
-				case errors.Is(err, context.Canceled):
-					return
-				default:
-					panic(err)
+					break
 				}
+
+				_, nextIterRt := waitingTask.tasks.Current()
+				// 等待队列中，有 runtime 更小的 task
+				if next < nextIterRt {
+					break
+				}
+
+				waitingTask.curIndex = 0
+				waitingTask.curHas = make(map[core.TaskId]bool)
 			}
+
+			waitingTask.tasks.Release()
+			waitingTask.tasks = nil
 
 			wakeupSet(db.Task().First(ctx))
 

@@ -23,8 +23,12 @@ func (t TaskType) String() string {
 	return "<unknown>"
 }
 
-type Task struct {
+type TaskId struct {
 	Type TaskType
 	Id   string
+}
+
+type Task struct {
+	TaskId
 	Data []byte
 }

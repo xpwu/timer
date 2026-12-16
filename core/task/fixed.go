@@ -12,11 +12,11 @@ import (
 )
 
 type fixedRunner struct {
-	task    core.Task
+	task    *core.Task
 	runtime core.UnixTimeSecond
 }
 
-func createFRunner(task core.Task, runtime core.UnixTimeSecond) Runner {
+func createFRunner(task *core.Task, runtime core.UnixTimeSecond) Runner {
 	return &fixedRunner{
 		task:    task,
 		runtime: runtime,
@@ -109,8 +109,7 @@ func (r *fixedRunner) Run(ctx context.Context, net NetLayer) {
 	d.TryCount = 0
 	d.TimePoint = next
 	r.task.Data = d.ToBytes()
-	Schedule([]core.Task{r.task}, next)
+	Schedule([]*core.Task{r.task}, next)
 
 	logger.Info("end")
-	// todo 删除失败情况下，会出现两个同样的任务
 }
