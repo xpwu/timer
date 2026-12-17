@@ -7,6 +7,7 @@ import (
 	"github.com/xpwu/go-log/log"
 	"github.com/xpwu/timer/core"
 	"github.com/xpwu/timer/core/db"
+	"sync"
 	"time"
 )
 
@@ -27,7 +28,6 @@ func init() {
 }
 
 type delayData struct {
-	OriId     string              `json:"id"`
 	TryCount  int                 `json:"try"`
 	TimePoint core.UnixTimeSecond `json:"tp"`
 }
@@ -50,13 +50,19 @@ func delayFromBytes(b []byte) *delayData {
 	return d
 }
 
+// rwLock 为了实现 Run 与 AddDelay 之间逻辑的可靠性
+var rwLock = sync.RWMutex{}
+
 func (r *delayRunner) Run(ctx context.Context, net NetLayer) {
 	d := delayFromBytes(r.task.Data)
 
 	ctx, logger := log.WithCtx(ctx)
-	logger.PushPrefix(fmt.Sprintf("run delay. id=%s, timepoint=%d", d.OriId, d.TimePoint))
+	logger.PushPrefix(fmt.Sprintf("run delay. id=%s, timepoint=%d", r.task.Id, d.TimePoint))
 
-	lastTp := db.Delay().Get(ctx, d.OriId)
+	// DelayDB 还没写入的时候，就被调度了，需要等待写入结束
+	rwLock.RLock()
+	lastTp := db.Delay().Get(ctx, r.task.Id)
+	rwLock.RUnlock()
 	// id 对应的 TimePoint 已经被重置或者已删除
 	if lastTp != d.TimePoint || lastTp == db.InValidTimePoint {
 		logger.Debug(fmt.Sprintf("schedulerId=%s has been deleted from DelayTasksDB", r.task.Id))
@@ -65,13 +71,13 @@ func (r *delayRunner) Run(ctx context.Context, net NetLayer) {
 
 	req := &Request{
 		TimePoint: d.TimePoint,
-		Id:        d.OriId,
+		Id:        r.task.Id,
 		Ty:        core.DelayType,
 	}
 
 	err := net.Send(ctx, req)
 	if err == nil {
-		db.Delay().Delete(ctx, d.OriId)
+		db.Delay().Delete(ctx, r.task.Id)
 		logger.Info("succeed")
 		return
 	}
@@ -80,6 +86,7 @@ func (r *delayRunner) Run(ctx context.Context, net NetLayer) {
 	retryCnt := d.TryCount + 1
 	if retryCnt >= MaxReTryTimes {
 		logger.Warning("discard because of exceeding max retries(~20day)")
+		db.Delay().Delete(ctx, r.task.Id)
 		return
 	}
 
@@ -100,21 +107,23 @@ func AddDelay(ctx context.Context, id string, timePoint core.UnixTimeSecond) {
 	data := &delayData{
 		TryCount:  0,
 		TimePoint: timePoint,
-		OriId:     id,
 	}
 
-	// 相同id的相同timePoint, 是同一个delay任务
-	// schedulerId 不能使用 id, 根据调度策略，相同的 id 会调度runtime 最大的任务，不满足 AddDelay 调度最后一次的要求
-	schedulerId := fmt.Sprintf("%s-%d", id, timePoint)
 	task := &core.Task{
 		TaskId: core.TaskId{
-			Id:   schedulerId,
+			Id:   id,
 			Type: core.DelayType,
 		},
 		Data: data.toBytes(),
 	}
 
-	// 先添加调度，再设置 DelayDB，根据本 Runner，即使设置 DelayDB 失败，逻辑也是幂等的
+	// 要求：AddDelay 成功，则必须后续能成功 Run；如果 AddDelay 失败，也允许实际写入成功，后续产生回调，靠回调服务器的幂等保证。
+	// 锁住，防止在还没有写入 DelayDB 的情况，就被调度了
+	// AddDelay 成功，则后续必须要能正常调度以及回调逻辑服务器；如果不加锁，则可能出现 AddDelay 成功了，但没有正常 Run;
+	// 如果先写 DelayDB, 再 Schedule, 可能出现在 DelayDB 多了一条不会被调度的数据，此时 AddDelay 也会失败，所以不影响逻辑，也是一条可选方案
+	// 此处选择先使用锁的方式
+	rwLock.Lock()
 	Schedule([]*core.Task{task}, timePoint)
 	db.Delay().Set(ctx, id, timePoint)
+	rwLock.Unlock()
 }

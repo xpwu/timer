@@ -33,11 +33,10 @@ func (u *unSupportTask) Run(ctx context.Context, net NetLayer) {
 
 // Schedule 调度策略：
 //
-//	1、相同 TaskId 的 task, 在待调度队列中只能有一个，如果出现多个，只执行 runtime 最远的那个；
-//
-// 如果 runtime 相同，就执行找到的第一个；
-//
-//	2、调度完一批 runtime 的任务后，接着调度等待队列中 runtime 最小的任务。
+//	1、相同 TaskId + runtime 的 task, 认为是同一个 task，多次加入以最后一次的为准；
+//	2、相同 TaskId, 不同的 runtime, 会多次调用，但具体的实际效果由执行器(Runner)决定；
+//	3、调度完一批 runtime 的任务后，接着调度等待队列中 runtime 最小的任务；
+//	4、同一个任务，可能存在重复调度的情况，执行器(Runner)需要幂等。
 func Schedule(tasks []*core.Task, runtime core.UnixTimeSecond) {
 	db.Task().Add(runtime, tasks)
 	newTask <- runtime
@@ -60,8 +59,6 @@ type waitingIter struct {
 	tasks db.TaskIterator
 	// -1: tasks.Current 已经迭代完成，需要 tasks.Next 了
 	curIndex int
-	// tasks.Current 中已经执行过的 task
-	curHas map[core.TaskId]bool
 }
 
 func iterCanceled(logger *log.Logger, tasks db.TaskIterator) bool {
@@ -130,7 +127,6 @@ func Start(ctx context.Context) {
 			waitingTask = &waitingIter{
 				tasks:    tasks,
 				curIndex: 0,
-				curHas:   make(map[core.TaskId]bool),
 			}
 
 			asleep = false
@@ -141,17 +137,7 @@ func Start(ctx context.Context) {
 				curTask, runtime := waitingTask.tasks.Current()
 
 				for i := waitingTask.curIndex; i < len(curTask); i++ {
-					// 已经执行过
-					if waitingTask.curHas[curTask[i].TaskId] {
-						continue
-					}
-					// 数据库等待队列中后续还有同一个 task
-					if db.Task().Exist(ctx, curTask[i].TaskId, runtime) {
-						continue
-					}
-
 					if runnerQ.Add(newRunner(curTask[i], runtime)) {
-						waitingTask.curHas[curTask[i].TaskId] = true
 						continue
 					}
 
@@ -159,7 +145,6 @@ func Start(ctx context.Context) {
 					break nextLoop
 				}
 
-				// 调度策略保证了即使 delete 时 crash, 也不会出现多条同 TaskId 的任务被调度
 				db.Task().Delete(runtime)
 
 				if !waitingTask.tasks.Next(ctx) {
@@ -177,7 +162,6 @@ func Start(ctx context.Context) {
 				}
 
 				waitingTask.curIndex = 0
-				waitingTask.curHas = make(map[core.TaskId]bool)
 			}
 
 			waitingTask.tasks.Release()

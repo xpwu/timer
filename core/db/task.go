@@ -28,7 +28,6 @@ type TaskDBer interface {
 	// All [start, end) 并发安全
 	All(ctx context.Context, start, end core.UnixTimeSecond) TaskIterator
 	First(ctx context.Context) core.UnixTimeSecond
-	Exist(ctx context.Context, task core.TaskId, after core.UnixTimeSecond) bool
 }
 
 var task TaskDBer
