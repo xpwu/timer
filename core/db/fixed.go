@@ -2,7 +2,7 @@ package db
 
 import (
 	"context"
-	"math"
+	"github.com/xpwu/timer/core"
 )
 
 // FixedDBer 所有接口都可能并发
@@ -10,20 +10,22 @@ import (
 type FixedDBer interface {
 	LatestVersion(ctx context.Context) uint64
 	// Save latestVersion >= version 什么也不改变
+	// 新加入的 cronTimeStr 默认 RunInfo 为 (0, 0)
 	Save(ctx context.Context, cronTimeStrs []string, version uint64) (oldVersion, nowVersion uint64)
+	// Get 如果没有此版本的数据，返回 []
 	Get(ctx context.Context, version uint64) []string
+
+	// SetRunInfo runPoint>old_runPoint || (runPoint==old_runPoint && retry>old_retry) 才能真正修改数据
+	// 如果最新 version 的 cronTimeStrs 中不存在 cronTimeStr，无任何效果
+	SetRunInfo(ctx context.Context, cronTimeStr string, runPoint core.UnixTimeSecond, retry int)
+	// GetRunInfo 如果最新 version 的 cronTimeStrs 中不存在 cronTimeStr，exist = false
+	GetRunInfo(ctx context.Context, cronTimeStr string) (runPoint core.UnixTimeSecond, retry int, exist bool)
+
+	// DelLessThan 删除所有仅存在于小于 version 版本中的 cronTimeStrs 条目以及其每一条 cronTimeStr 相关的数据
 	DelLessThan(ctx context.Context, version uint64)
 
-	// Exist 最新版本中是否存在 id
-	Exist(id string) bool
-
-	// MarkSyncing version = math.MaxUint64: full sync; else: delta sync
-	// version 必须要大于 oldSyncingVersion 才能修改，否则不做出修改，full sync 是优先级最高的
-	MarkSyncing(ctx context.Context, version uint64)
-	// NeedSyncing version = math.MaxUint64: full sync; else: delta sync
-	NeedSyncing(ctx context.Context) (version uint64, need bool)
-	// ClearSyncingAndMarkSynced 清除所有的同步标记并标记最后同步完的 version
-	ClearSyncingAndMarkSynced(ctx context.Context, version uint64)
+	// MarkSynced 清除所有的同步标记并标记最后同步完的 version, version 存在且大于库中的 syncedVersion 才有效果
+	MarkSynced(ctx context.Context, version uint64)
 	// LatestSynced 获取最后同步的版本
 	LatestSynced(ctx context.Context) (version uint64)
 
@@ -31,29 +33,12 @@ type FixedDBer interface {
 	Clear(ctx context.Context)
 }
 
-type FixedDB struct {
-	FixedDBer
-}
-
-func (f *FixedDB) MarkFullSyncing(ctx context.Context) {
-	f.MarkSyncing(ctx, math.MaxUint64)
-}
-
-func (f *FixedDB) NeedFullSyncing(ctx context.Context) bool {
-	v, need := f.NeedSyncing(ctx)
-	return need && v == math.MaxUint64
-}
-
-func (f *FixedDB) IsFullSyncing(version uint64, need bool) bool {
-	return need && version == math.MaxUint64
-}
-
-var fixedDB *FixedDB
+var fixedDB FixedDBer
 
 func SetFixed(dber FixedDBer) {
-	fixedDB = &FixedDB{dber}
+	fixedDB = dber
 }
 
-func Fixed() *FixedDB {
+func Fixed() FixedDBer {
 	return fixedDB
 }

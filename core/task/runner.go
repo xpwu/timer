@@ -2,13 +2,16 @@ package task
 
 import (
 	"context"
+	"fmt"
 	"github.com/xpwu/go-log/log"
 	"github.com/xpwu/timer/core"
 	"sync"
 )
 
 type Runner interface {
+	// Run 不会被并发调用；需要考虑幂等性，相同内容的 Runner 可能会被执行多次；如果意外退出，后续会被再次执行
 	Run(ctx context.Context, net NetLayer)
+	LogString() string
 }
 
 type RunnerQueue struct {
@@ -104,7 +107,9 @@ func (r *RunnerQueue) worker() {
 func (r *RunnerQueue) safeRun(runner Runner) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			r.logger.Error(rec)
+			r.logger.Fatal(fmt.Sprintf("Runner(%s) crashed, the Server have to crash. %v", runner.LogString(), rec))
+			// runner crashed, 整个服务必须 crash, 保证逻辑的一致性，否则可能会出现执行失败但调度器误认为成功的任务，从而漏任务
+			panic(rec)
 		}
 	}()
 

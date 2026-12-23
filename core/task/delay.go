@@ -16,6 +16,10 @@ type delayRunner struct {
 	runtime core.UnixTimeSecond
 }
 
+func (r *delayRunner) LogString() string {
+	return fmt.Sprintf("delayRunner[id=%s,runtime=%ds]", r.task.Id, r.runtime)
+}
+
 func createDRunner(task *core.Task, runtime core.UnixTimeSecond) Runner {
 	return &delayRunner{
 		task:    task,

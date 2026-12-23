@@ -22,13 +22,17 @@ func RegisterRunner(flag core.TaskType, creator CreateRunner) {
 	runnerCreators[flag] = creator
 }
 
-type unSupportTask struct {
+type unSupportRunner struct {
 	task    *core.Task
 	runtime core.UnixTimeSecond
 }
 
-func (u *unSupportTask) Run(ctx context.Context, net NetLayer) {
+func (u *unSupportRunner) Run(ctx context.Context, net NetLayer) {
 	// todo log
+}
+
+func (u *unSupportRunner) LogString() string {
+	return "unSupportRunner"
 }
 
 // Schedule 调度策略：
@@ -47,17 +51,29 @@ func newRunner(task *core.Task, runtime core.UnixTimeSecond) Runner {
 		return create(task, runtime)
 	}
 
-	return &unSupportTask{
+	return &unSupportRunner{
 		task:    task,
 		runtime: runtime,
 	}
 }
 
-const CurrentEnd = -1
+var backFillers = make([]func(ctx context.Context), 0)
+
+func AddBackFiller(bf func(ctx context.Context)) {
+	backFillers = append(backFillers, bf)
+}
+
+func backFill(ctx context.Context) {
+	ctx, logger := log.WithCtx(ctx)
+	logger.Debug("backFill ... ")
+	for _, bf := range backFillers {
+		bf(ctx)
+	}
+	logger.Info("backFill end")
+}
 
 type waitingIter struct {
-	tasks db.TaskIterator
-	// -1: tasks.Current 已经迭代完成，需要 tasks.Next 了
+	tasks    db.TaskIterator
 	curIndex int
 }
 
@@ -79,6 +95,8 @@ func Start(ctx context.Context) {
 	ctx, logger := log.WithCtx(ctx)
 	logger.PushPrefix("scheduler")
 	logger.Info("start")
+
+	backFill(ctx)
 
 	runnerQ := NewRQueue(ctx, &HttpNetLayer{})
 	runnerQ.Run()
