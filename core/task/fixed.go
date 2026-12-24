@@ -67,7 +67,8 @@ func fixedFromBytes(b []byte) (*fixedData, error) {
 	return f, nil
 }
 
-func send(ctx context.Context, d *fixedData, net NetLayer) (next core.UnixTimeSecond, newTryCnt int, addNext bool) {
+func sendFixedTask(ctx context.Context, d *fixedData,
+	net NetLayer) (next core.UnixTimeSecond, newTryCnt int, addNext bool) {
 	ctx, logger := log.WithCtx(ctx)
 	logger.PushPrefix(fmt.Sprintf("cron=%s, timepoint=%d", d.RawString, d.TimePoint))
 
@@ -122,7 +123,7 @@ func send(ctx context.Context, d *fixedData, net NetLayer) (next core.UnixTimeSe
 	return next, retryCnt, true
 }
 
-func reBuildTask(ctx context.Context, cronTimeStr string) (d *fixedData, addNext bool) {
+func reBuildFixedTask(ctx context.Context, cronTimeStr string) (d *fixedData, addNext bool) {
 	ctx, logger := log.WithCtx(ctx)
 	sche, err := cron.ParseStandard(cronTimeStr)
 	if err != nil {
@@ -159,9 +160,9 @@ func (r *fixedRunner) Run(ctx context.Context, net NetLayer) {
 	if err != nil {
 		logger.Error(fmt.Sprintf("parse db's data error, rebuild the fixed task. %v", err))
 		// 当前 r.task.Id 就是 cronTimeStr, 直接使用 r.task.Id 重建
-		d, addNext = reBuildTask(ctx, r.task.Id)
+		d, addNext = reBuildFixedTask(ctx, r.task.Id)
 	} else {
-		d.TimePoint, d.TryCount, addNext = send(ctx, d, net)
+		d.TimePoint, d.TryCount, addNext = sendFixedTask(ctx, d, net)
 	}
 
 	if !addNext {

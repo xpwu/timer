@@ -7,7 +7,6 @@ import (
 	"github.com/xpwu/go-log/log"
 	"github.com/xpwu/timer/core"
 	"github.com/xpwu/timer/core/db"
-	"sync"
 	"time"
 )
 
@@ -29,59 +28,82 @@ func createDRunner(task *core.Task, runtime core.UnixTimeSecond) Runner {
 
 func init() {
 	RegisterRunner(core.DelayType, createDRunner)
+	AddBackFiller(backFillClearDelay)
 }
 
 type delayData struct {
 	TryCount  int                 `json:"try"`
 	TimePoint core.UnixTimeSecond `json:"tp"`
+	RawId     string              `json:"id"`
 }
 
-func (d *delayData) toBytes() []byte {
+func (d *delayData) toBytes(ctx context.Context) []byte {
+	ctx, logger := log.WithCtx(ctx)
 	r, err := json.Marshal(d)
+	// 这里出错，应该是代码级别的错误，需要提前排除
 	if err != nil {
+		logger.Error(fmt.Sprintf("delayData.ToBytes error. %v", err))
 		panic(err)
 	}
 
 	return r
 }
 
-func delayFromBytes(b []byte) *delayData {
+func delayFromBytes(b []byte) (*delayData, error) {
 	d := &delayData{}
 	err := json.Unmarshal(b, d)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
-	return d
+	return d, nil
 }
 
-// rwLock 为了实现 Run 与 AddDelay 之间逻辑的可靠性
-var rwLock = sync.RWMutex{}
-
 func (r *delayRunner) Run(ctx context.Context, net NetLayer) {
-	d := delayFromBytes(r.task.Data)
-
 	ctx, logger := log.WithCtx(ctx)
-	logger.PushPrefix(fmt.Sprintf("run delay. id=%s, timepoint=%d", r.task.Id, d.TimePoint))
+	logger.PushPrefix(fmt.Sprintf("run delay. scheduler-id=%s", r.task.Id))
 
-	// DelayDB 还没写入的时候，就被调度了，需要等待写入结束
-	rwLock.RLock()
-	lastTp := db.Delay().Get(ctx, r.task.Id)
-	rwLock.RUnlock()
-	// id 对应的 TimePoint 已经被重置或者已删除
-	if lastTp != d.TimePoint || lastTp == db.InValidTimePoint {
-		logger.Debug(fmt.Sprintf("schedulerId=%s has been deleted from DelayTasksDB", r.task.Id))
+	d, err := delayFromBytes(r.task.Data)
+	if err != nil {
+		logger.Error(fmt.Sprintf("parse db's data error, rebuild the delay task. %v", err))
+		// 当前 task.Id = rawId, 所以使用 task.Id 重建
+		rawId := r.task.Id
+		timePoint, scheCnt, exist := db.Delay().Get(ctx, rawId)
+		if !exist {
+			logger.Debug("task has been deleted")
+			return
+		}
+
+		d = &delayData{
+			TryCount:  scheCnt - 1,
+			TimePoint: timePoint,
+			RawId:     rawId,
+		}
+	}
+
+	logger.PushPrefix(fmt.Sprintf("rawId=%s, timepoint=%d, retry=%d", d.RawId, d.TimePoint, d.TryCount))
+
+	timePoint, scheCnt, exist := db.Delay().Get(ctx, d.RawId)
+
+	// TimePoint 与 scheCnt 一起形成任务执行的检查点，只有 TimePoint 相同且 scheCnt 大于数据库存储的已执行点时，才能执行
+	// Note that: db.scheCnt = d.TryCount + 1
+	if !exist || timePoint != d.TimePoint {
+		logger.Debug("task has been deleted")
+		return
+	}
+	if d.TryCount+1 < scheCnt {
+		logger.Debug("task has been run")
 		return
 	}
 
 	req := &Request{
 		TimePoint: d.TimePoint,
-		Id:        r.task.Id,
+		Id:        d.RawId,
 		Ty:        core.DelayType,
 	}
 
-	err := net.Send(ctx, req)
+	err = net.Send(ctx, req)
 	if err == nil {
-		db.Delay().Delete(ctx, r.task.Id)
+		db.Delay().Delete(ctx, d.RawId)
 		logger.Info("succeed")
 		return
 	}
@@ -90,7 +112,7 @@ func (r *delayRunner) Run(ctx context.Context, net NetLayer) {
 	retryCnt := d.TryCount + 1
 	if retryCnt >= MaxReTryTimes {
 		logger.Warning("discard because of exceeding max retries(~20day)")
-		db.Delay().Delete(ctx, r.task.Id)
+		db.Delay().Delete(ctx, d.RawId)
 		return
 	}
 
@@ -100,17 +122,23 @@ func (r *delayRunner) Run(ctx context.Context, net NetLayer) {
 	}
 
 	d.TryCount = retryCnt
-	r.task.Data = d.toBytes()
+	r.task.Data = d.toBytes(ctx)
 
+	// 必须先 Schedule，再 UpdateScheCnt.
 	// 从当前时间计算下次重试的时间
 	Schedule([]*core.Task{r.task}, time.Now().Add(retryTime).Unix())
+	// 调度次数 = 重试次数 + 1
+	db.Delay().UpdateScheCnt(ctx, d.RawId, d.TryCount+1)
 }
 
 // AddDelay 多次调用同一个 id, 以最后一次调用时的 timePoint 为准
+// 调用成功，则后期一定有回调(服务数据库没有出错的情况)；调用失败，行为不确定
+// 如果相同的 id，不同的 timePoint 多次调用，如果成功，以最新的为准，如果失败，之前同 id 的任务也可能会被取消了
 func AddDelay(ctx context.Context, id string, timePoint core.UnixTimeSecond) {
 	data := &delayData{
 		TryCount:  0,
 		TimePoint: timePoint,
+		RawId:     id,
 	}
 
 	task := &core.Task{
@@ -118,16 +146,16 @@ func AddDelay(ctx context.Context, id string, timePoint core.UnixTimeSecond) {
 			Id:   id,
 			Type: core.DelayType,
 		},
-		Data: data.toBytes(),
+		Data: data.toBytes(ctx),
 	}
 
-	// 要求：AddDelay 成功，则必须后续能成功 Run；如果 AddDelay 失败，也允许实际写入成功，后续产生回调，靠回调服务器的幂等保证。
-	// 锁住，防止在还没有写入 DelayDB 的情况，就被调度了
-	// AddDelay 成功，则后续必须要能正常调度以及回调逻辑服务器；如果不加锁，则可能出现 AddDelay 成功了，但没有正常 Run;
-	// 如果先写 DelayDB, 再 Schedule, 可能出现在 DelayDB 多了一条不会被调度的数据，此时 AddDelay 也会失败，所以不影响逻辑，也是一条可选方案
-	// 此处选择先使用锁的方式
-	rwLock.Lock()
+	// 先 Set 再 Schedule. 保证 Run 的时候不漏 task. AddDelay 函数成功，则必须保证后续在重试时间范围内有回调产生
+	// 如果在 Set 与 Schedule 之间崩溃，靠 backfill 清除多余的无效数据
+	db.Delay().Save(ctx, id, timePoint)
 	Schedule([]*core.Task{task}, timePoint)
-	db.Delay().Set(ctx, id, timePoint)
-	rwLock.Unlock()
+	db.Delay().UpdateScheCnt(ctx, id, 1)
+}
+
+func backFillClearDelay(ctx context.Context) {
+	db.Delay().ClearScheCntLQ(ctx, 0)
 }

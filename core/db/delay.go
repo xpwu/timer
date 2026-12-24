@@ -5,14 +5,17 @@ import (
 	"github.com/xpwu/timer/core"
 )
 
-const InValidTimePoint = -1
-
 type DelayDBer interface {
-	// Set 覆盖旧数据
-	Set(ctx context.Context, id string, timePoint core.UnixTimeSecond)
-	// Get 如果不存在，返回 -1
-	Get(ctx context.Context, id string) core.UnixTimeSecond
+	// Save id 相同，覆盖旧数据；没有则添加；无论新增还是覆盖都设置 scheCnt = 0。
+	// 如果 id 与 timePoint 都相同，不做任何操作，也不重置 scheCnt
+	Save(ctx context.Context, id string, timePoint core.UnixTimeSecond)
+	// UpdateScheCnt id 存在且 scheCnt>old_scheCnt 才有修改效果
+	UpdateScheCnt(ctx context.Context, id string, scheCnt int)
+	Get(ctx context.Context, id string) (timePoint core.UnixTimeSecond, scheCnt int, exist bool)
+	// Delete 删除所有与 id 相关的数据
 	Delete(ctx context.Context, id string)
+	// ClearScheCntLQ 清除所有调度次数小于或等于 scheCnt 的数据
+	ClearScheCntLQ(ctx context.Context, scheCnt int)
 }
 
 var delay DelayDBer
