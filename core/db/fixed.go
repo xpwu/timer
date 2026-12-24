@@ -8,6 +8,7 @@ import (
 // FixedDBer 所有接口都可能并发
 // 所有接口出现服务不可运行的异常，直接 panic
 type FixedDBer interface {
+	// LatestVersion 如果没有数据，返回0
 	LatestVersion(ctx context.Context) uint64
 	// Save latestVersion >= version 什么也不改变
 	// 新加入的 cronTimeStr 默认 RunInfo 为 (0, 0)
@@ -24,10 +25,10 @@ type FixedDBer interface {
 	// DelLessThan 删除所有仅存在于小于 version 版本中的 cronTimeStrs 条目以及其每一条 cronTimeStr 相关的数据
 	DelLessThan(ctx context.Context, version uint64)
 
-	// MarkSynced 清除所有的同步标记并标记最后同步完的 version, version 存在且大于库中的 syncedVersion 才有效果
-	MarkSynced(ctx context.Context, version uint64)
-	// LatestSynced 获取最后同步的版本
-	LatestSynced(ctx context.Context) (version uint64)
+	// MarkScheduled 标记最后调度完的 version, version 存在且大于库中的 scheduledVersion 才有效果
+	MarkScheduled(ctx context.Context, version uint64)
+	// LatestScheduled 获取最后已调度的版本，如果没有数据，返回0
+	LatestScheduled(ctx context.Context) (version uint64)
 
 	// Clear 清除所有存储的fixed 及 标记量
 	Clear(ctx context.Context)

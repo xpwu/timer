@@ -234,7 +234,7 @@ func SetFixed(ctx context.Context, cronTimeStrs []string,
 func backFillSchedulerFixed(ctx context.Context) {
 	ctx, logger := log.WithCtx(ctx)
 
-	latestSynced := db.Fixed().LatestSynced(ctx)
+	latestSynced := db.Fixed().LatestScheduled(ctx)
 	latestVer := db.Fixed().LatestVersion(ctx)
 	if latestSynced == latestVer {
 		return
@@ -296,7 +296,7 @@ func backFillSchedulerFixed(ctx context.Context) {
 		logger.PopPrefix()
 	}
 
-	db.Fixed().MarkSynced(ctx, latestVer)
+	db.Fixed().MarkScheduled(ctx, latestVer)
 	db.Fixed().DelLessThan(ctx, latestVer)
 }
 
