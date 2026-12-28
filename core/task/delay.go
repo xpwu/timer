@@ -98,7 +98,7 @@ func (r *delayRunner) Run(ctx context.Context, net NetLayer) {
 	req := &Request{
 		TimePoint: d.TimePoint,
 		Id:        d.RawId,
-		Ty:        core.DelayType,
+		Ty:        DelayReq,
 	}
 
 	err = net.Send(ctx, req)

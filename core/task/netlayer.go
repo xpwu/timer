@@ -7,13 +7,21 @@ import (
 	"github.com/xpwu/timer/core"
 )
 
+type ReqType int
+
+const (
+	FixedReq ReqType = iota
+	DelayReq
+	RecoverReq
+)
+
 // Request 回调接收服务器需要满足幂等
 type Request struct {
-	// TimePoint 此任务期望的执行时刻
-	TimePoint core.UnixTimeSecond `json:"time_point"`
+	// TimePoint 此任务期望的执行时刻，如果 Ty == RecoverReq, TimePoint = the version of the fixed timer
+	TimePoint core.UnixTimeSecond `json:"seq"`
 	// id 为任务添加时的id，透传
-	Id string        `json:"id"`
-	Ty core.TaskType `json:"type"`
+	Id string  `json:"id"`
+	Ty ReqType `json:"type"`
 }
 
 func (r Request) String() string {

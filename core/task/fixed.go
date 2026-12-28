@@ -87,7 +87,7 @@ func sendFixedTask(ctx context.Context, d *fixedData,
 	req := &Request{
 		TimePoint: d.TimePoint,
 		Id:        d.RawString,
-		Ty:        core.FixedType,
+		Ty:        FixedReq,
 	}
 
 	err := net.Send(ctx, req)
