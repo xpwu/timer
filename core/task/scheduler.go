@@ -91,6 +91,43 @@ func iterCanceled(logger *log.Logger, tasks db.TaskIterator) bool {
 	return false
 }
 
+var (
+	recoverSeqF = func(ctx context.Context) int64 { return 0 }
+	recoverId   = func(ctx context.Context) string { return "" }
+)
+
+func RegisterRecSeqF(f func(ctx context.Context) int64) {
+	recoverSeqF = f
+}
+
+func RegisterRecId(f func(ctx context.Context) string) {
+	recoverId = f
+}
+
+func reqRecover(ctx context.Context, net NetLayer, delay time.Duration, ret chan<- error) {
+	go func() {
+		time.Sleep(delay)
+		ctx, logger := log.WithCtx(ctx)
+		logger.PushPrefix("recover")
+
+		id := recoverId(ctx)
+		seq := recoverSeqF(ctx)
+		err := net.Send(ctx, &Request{
+			TimePoint: seq,
+			Id:        id,
+			Ty:        RecoverReq,
+		})
+
+		if err != nil {
+			logger.Error(err)
+		} else {
+			logger.Info("succeed")
+		}
+
+		ret <- err
+	}()
+}
+
 func Start(ctx context.Context) {
 	ctx, logger := log.WithCtx(ctx)
 	logger.PushPrefix("scheduler")
@@ -98,7 +135,8 @@ func Start(ctx context.Context) {
 
 	backFill(ctx)
 
-	runnerQ := NewRQueue(ctx, &HttpNetLayer{})
+	net := &HttpNetLayer{}
+	runnerQ := NewRQueue(ctx, net)
 	runnerQ.Run()
 
 	next := time.Now().Unix()
@@ -120,6 +158,9 @@ func Start(ctx context.Context) {
 	}
 
 	waitingTask := &waitingIter{}
+
+	reqRecoverRet := make(chan error, 1)
+	reqRecover(ctx, net, 0, reqRecoverRet)
 
 	for {
 	nextLoop:
@@ -214,6 +255,11 @@ func Start(ctx context.Context) {
 			// 睡着的情况，才更新唤醒时间
 			if asleep {
 				wakeupSet(next)
+			}
+
+		case err := <-reqRecoverRet:
+			if err != nil {
+				reqRecover(ctx, net, 5*time.Second, reqRecoverRet)
 			}
 
 		case <-ctx.Done():

@@ -29,6 +29,9 @@ func createDRunner(task *core.Task, runtime core.UnixTimeSecond) Runner {
 func init() {
 	RegisterRunner(core.DelayType, createDRunner)
 	AddBackFiller(backFillClearDelay)
+	RegisterRecId(func(ctx context.Context) string {
+		return db.Delay().Latest(ctx)
+	})
 }
 
 type delayData struct {

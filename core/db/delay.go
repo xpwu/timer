@@ -16,6 +16,8 @@ type DelayDBer interface {
 	Delete(ctx context.Context, id string)
 	// ClearScheCntLQ 清除所有调度次数小于或等于 scheCnt 的数据
 	ClearScheCntLQ(ctx context.Context, scheCnt int)
+	// Latest 目前库里面最新的一条：timePoint最大且id最大(按照字母序，timePoint相同时)，没有数据就返回 ""
+	Latest(ctx context.Context) (id string)
 }
 
 var delay DelayDBer

@@ -30,6 +30,9 @@ func createFRunner(task *core.Task, runtime core.UnixTimeSecond) Runner {
 func init() {
 	RegisterRunner(core.FixedType, createFRunner)
 	AddBackFiller(backFillSchedulerFixed)
+	RegisterRecSeqF(func(ctx context.Context) int64 {
+		return int64(db.Fixed().LatestVersion(ctx))
+	})
 }
 
 type fixedData struct {
