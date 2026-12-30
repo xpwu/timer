@@ -45,6 +45,8 @@ github.com/xpwu/go-x v0.3.0/go.mod h1:/oSMTuDnIGyQhvoMcztuec6wJtLzrsoJ58Rl8DbjQu
 github.com/xpwu/go-xnet v0.1.0/go.mod h1:YsDlU/2ULPj+Or6SwihLdZNSyeEanJFBqWWVyWxoqio=
 github.com/xpwu/go-xnet v0.1.2 h1:pMvHSsxZ00nHmThTI2O1iEeoE728APIU355vROoX0fQ=
 github.com/xpwu/go-xnet v0.1.2/go.mod h1:m90e55TuTfdS+fZmNAw45abBX7bd4cJjA9UwgzcoRKE=
+go.etcd.io/bbolt v1.5.1 h1:v4da8N7R61m6hI4G2EsIU+ulvUSwtYwH9KYUuQZMX+U=
+go.etcd.io/bbolt v1.5.1/go.mod h1:wJ+gvLWjH/eyjGJU4UIt+a8xdTsqv5uk8W8XrutjDN8=
 golang.org/x/net v0.0.0-20180906233101-161cd47e91fd/go.mod h1:mL1N/T3taQHkDXs73rZJwtUhF3w3ftmwwsq0BUmARs4=
 golang.org/x/net v0.43.0 h1:lat02VYK2j4aLzMzecihNvTlJNQUq316m2Mr9rnM6YE=
 golang.org/x/net v0.43.0/go.mod h1:vhO1fvI4dGsIjh73sWfUVjj3N7CA9WkKJNQm2svM6Jg=
