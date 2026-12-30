@@ -186,11 +186,11 @@ func (r *fixedRunner) Run(ctx context.Context, net NetLayer) {
 }
 
 type FixedParseErr struct {
-	cronTimeStr string
+	CronTimeStr string
 }
 
 func (f *FixedParseErr) Error() string {
-	return fmt.Sprintf("%s parse error", f.cronTimeStr)
+	return fmt.Sprintf("%s parse error", f.CronTimeStr)
 }
 
 // SetFixed 支持并发
@@ -210,12 +210,12 @@ func SetFixed(ctx context.Context, cronTimeStrs []string,
 		sche, err := cron.ParseStandard(cronTimeStr)
 		if err != nil {
 			logger.Error(fmt.Sprintf("parse error:%s, %v", cronTimeStr, err))
-			return 0, 0, &FixedParseErr{cronTimeStr: cronTimeStr}
+			return 0, 0, &FixedParseErr{CronTimeStr: cronTimeStr}
 		}
 		_, ok := sche.(*cron.SpecSchedule)
 		if !ok {
 			logger.Error(fmt.Sprintf("cron.ParseStandard().(*cron.SpecSchedule) error:%s, %v", cronTimeStr, err))
-			return 0, 0, &FixedParseErr{cronTimeStr: cronTimeStr}
+			return 0, 0, &FixedParseErr{CronTimeStr: cronTimeStr}
 		}
 
 		cronStrSet[cronTimeStr] = true
