@@ -35,3 +35,7 @@ var task TaskDBer
 func Task() TaskDBer {
 	return task
 }
+
+func SetTask(db TaskDBer) {
+	task = db
+}

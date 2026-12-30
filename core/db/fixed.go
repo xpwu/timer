@@ -34,12 +34,12 @@ type FixedDBer interface {
 	Clear(ctx context.Context)
 }
 
-var fixedDB FixedDBer
+var fixed FixedDBer
 
-func SetFixed(dber FixedDBer) {
-	fixedDB = dber
+func SetFixed(db FixedDBer) {
+	fixed = db
 }
 
 func Fixed() FixedDBer {
-	return fixedDB
+	return fixed
 }

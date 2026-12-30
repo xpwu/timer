@@ -18,10 +18,15 @@ type DelayDBer interface {
 	ClearScheCntLQ(ctx context.Context, scheCnt int)
 	// Latest 目前库里面最新的一条：timePoint最大且id最大(按照字母序，timePoint相同时)，没有数据就返回 ""
 	Latest(ctx context.Context) (id string)
+	Clear(ctx context.Context)
 }
 
 var delay DelayDBer
 
 func Delay() DelayDBer {
 	return delay
+}
+
+func SetDelay(db DelayDBer) {
+	delay = db
 }
